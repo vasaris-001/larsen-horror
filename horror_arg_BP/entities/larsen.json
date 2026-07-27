@@ -1,0 +1,176 @@
+{
+    "format_version": "1.26.30",
+    "minecraft:entity": {
+        "description": {
+            "identifier": "lars_chase:larsen",
+            "spawn_category": "monster",
+            "is_summonable": true,
+            "is_spawnable": true
+        },
+        "component_groups": {
+            "lars_chase:state_hunting": {
+                "minecraft:follow_range": {
+                    "value": 64,
+                    "max": 64
+                },
+                "minecraft:navigation.walk": {
+                    "can_jump": true,
+                    "can_walk": true,
+                    "avoid_damage_blocks": true
+                },
+                "minecraft:behavior.nearest_prioritized_attackable_target": {
+                    "priority": 3,
+                    "scan_interval": 1,
+                    "within_radius": 40,
+                    "must_see": false,
+                    "must_reach": false,
+                    "reselect_targets": true,
+                    "must_see_forget_duration": 3,
+                    "set_persistent": false,
+                    "entity_types": [
+                        {
+                            "filters": { "test": "is_family", "subject": "other", "value": "player" },
+                            "max_dist": 40
+                        }
+                    ]
+                },
+                "minecraft:behavior.melee_attack": {
+                    "priority": 1,
+                    "speed_multiplier": 1.3,
+                    "reach_multiplier": 2,
+                    "track_target": true
+                }
+
+            },
+            "lars_chase:state_burrow_watch": {
+                "minecraft:movement": {
+                    "value": 0
+                },
+                "minecraft:behavior.look_at_player": {
+                    "priority": 1,
+                    "angle_of_view_vertical": 360,
+                    "angle_of_view_horizontal": 360,
+                    "look_distance": 16.0,
+                    "probability": 1.0
+                }
+            },
+            "lars_chase:state_hidden": {
+                "minecraft:instant_despawn": {
+                    "remove_child_entities": false
+                }
+            },
+            "lars_chase:speed_catchup": {
+                "minecraft:movement": {
+                "value": 0.32
+                }
+            },
+            "lars_chase:speed_match": {
+                "minecraft:movement": {
+                "value": 0.23
+                }
+            },
+            "lars_chase:speed_holdback": {
+                "minecraft:movement": {
+                "value": 0
+                }
+            },
+            "lars_chase:combat_disabled": {
+                "minecraft:attack": { "damage": 0 }
+            },
+            "lars_chase:combat_lethal": {
+                "minecraft:attack": { "damage": 7 }
+            }
+        },
+        "components": {
+            "minecraft:type_family": {
+                "family": ["lars_chase:larsen", "monster"]
+            },
+            "minecraft:health": {
+                "value": 20,
+                "max": 20
+            },
+            "minecraft:collision_box": {
+                "width": 1.2,
+                "height": 3
+            },
+            "minecraft:physics": {
+				"has_gravity": true,
+				"has_collision": true
+			},
+            "minecraft:movement.basic": {},
+            "minecraft:behavior.float": {
+                "priority": 0
+            },
+            "minecraft:behavior.random_stroll": {
+                "priority": 8,
+                "speed_multiplier": 1.0
+            },
+            "minecraft:jump.static": {},
+            "minecraft:can_climb": {}
+            
+        },
+        "events": {
+            "lars_chase:to_hunting": {
+                "remove": { "component_groups": ["lars_chase:state_burrow_watch", "lars_chase:state_hidden", "lars_chase:speed_catchup", "lars_chase:speed_holdback"]},
+                "add": { "component_groups": [ "lars_chase:state_hunting", "lars_chase:speed_match"]}
+            },
+            "lars_chase:to_burrow_watch": {
+                "remove": { "component_groups": ["lars_chase:state_hunting", "lars_chase:state_hidden" ]},
+                "add": { "component_groups": ["lars_chase:state_burrow_watch"]}
+            },
+            "lars_chase:to_hidden": {
+                "remove": { "component_groups": ["lars_chase:state_hunting", "lars_chase:state_burrow_watch"]},
+                "add": { "component_groups": ["lars_chase:state_hidden"]}
+            },
+            "lars_chase:speed_catchup": {
+                "remove": {
+                "component_groups": [
+                    "lars_chase:speed_match",
+                    "lars_chase:speed_holdback"
+                ]
+                },
+                "add": {
+                "component_groups": [
+                    "lars_chase:speed_catchup"
+                ]
+                }
+            },
+            "lars_chase:speed_match": {
+                "remove": {
+                "component_groups": [
+                    "lars_chase:speed_catchup",
+                    "lars_chase:speed_holdback"
+                ]
+                },
+                "add": {
+                "component_groups": [
+                    "lars_chase:speed_match"
+                ]
+                }
+            },
+            "lars_chase:speed_holdback": {
+                "remove": {
+                "component_groups": [
+                    "lars_chase:speed_catchup",
+                    "lars_chase:speed_match"
+                ]
+                },
+                "add": {
+                "component_groups": [
+                    "lars_chase:speed_holdback"
+                ]
+                }
+            },
+            "lars_chase:combat_disabled": {
+                "remove": { "component_groups": ["lars_chase:combat_lethal"] },
+                "add": { "component_groups": ["lars_chase:combat_disabled"] }
+            },
+            "lars_chase:combat_lethal": {
+                "remove": { "component_groups": ["lars_chase:combat_disabled"] },
+                "add": { "component_groups": ["lars_chase:combat_lethal"] }
+            }
+        }
+    }
+}
+
+

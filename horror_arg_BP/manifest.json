@@ -1,0 +1,40 @@
+{
+	"format_version": 3,
+	"header": {
+		"name": "Horror ARG addon By VasAris9",
+		"description": "mystery entity want to love you",
+		"uuid": "8d4e8d18-a08e-4c99-a878-f40943d2ac73",
+		"version": "1.0.0",
+		"min_engine_version": "1.21.130"
+	},
+	"modules": [
+		{
+			"type": "data",
+			"uuid": "6dd0549c-5087-421e-810d-31f973879e16",
+			"version": "1.0.0"
+		},
+		{
+			"type": "script",
+			"uuid": "39152e1a-244f-4ef1-9913-5c92e1ffc830",
+			"version": "1.0.0",
+			"entry": "scripts/main.js"
+		}
+	],
+	"dependencies": [
+		{
+			"module_name": "@minecraft/server",
+			"version": "2.8.0"
+		},
+		{
+			"module_name": "@minecraft/server-ui",
+			"version": "2.1.0"
+		}
+	],
+	"metadata": {
+		"authors": ["VasAris9"],
+		"product_type": "addon",
+		"generated_with": {
+			"blockbench_entity_wizard": ["1.8.3"]
+		}
+	}
+}

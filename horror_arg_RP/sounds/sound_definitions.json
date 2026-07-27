@@ -1,0 +1,25 @@
+{
+    "format_version": "1.14.0",
+    "sound_definitions": {
+        "lars_chase.footsteps_distant": {
+            "category": "hostile",
+            "min_distance": 4.0,
+            "max_distance": 48.0,
+            "sounds": [
+                { "name": "sounds/lars_chase/footsteps_distant_01", "weight": 3, "pitch": 1 },
+                { "name": "sounds/lars_chase/footsteps_distant_02", "weight": 3, "pitch": 1 },
+                { "name": "sounds/lars_chase/footsteps_distant_03", "weight": 2, "pitch": 1 }
+            ]
+        },
+        "lars_chase.whisper_ambient": {
+            "category": "hostile",
+            "min_distance": 2.0,
+            "max_distance": 32.0,
+            "sounds": [
+                { "name": "sounds/lars_chase/whisper_ambient_01", "weight": 3, "pitch": 1 },
+                { "name": "sounds/lars_chase/whisper_ambient_02", "weight": 2, "pitch": 1 },
+                { "name": "sounds/lars_chase/whisper_ambient_03", "weight": 1, "pitch": 1 }
+            ]
+        }
+    }
+}

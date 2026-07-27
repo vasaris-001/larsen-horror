@@ -1,0 +1,25 @@
+{
+	"format_version": 3,
+	"header": {
+		"name": "Resource Pack to horror ARG addon By VasAris9",
+		"description": "Resource pack",
+		"uuid": "ebe59577-835c-49d6-8ec6-7ed801c27f81",
+		"version": "1.0.0",
+		"min_engine_version": "1.21.130"
+	},
+	"modules": [
+		{
+			"type": "resources",
+			"uuid": "97289143-5bf5-4682-a61f-2aee34c2d261",
+			"version": "1.0.0"
+		}
+	],
+	"metadata": {
+		"authors": ["Vasaris9"],
+		"product_type": "addon",
+		"generated_with": {
+			"blockbench_entity_wizard": ["1.8.3"]
+		}
+	},
+	"capabilities": ["pbr"]
+}

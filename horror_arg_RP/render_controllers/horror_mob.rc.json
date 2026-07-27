@@ -1,0 +1,10 @@
+{
+    "format_version": "1.10.0",
+    "render_controllers": {
+        "controller.render.horror_mob": {
+            "materials": [{ "*": "material.default" }],
+            "geometry": "geometry.default",
+            "textures": ["texture.default"]
+        }
+    }
+}
