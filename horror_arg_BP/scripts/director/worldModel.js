@@ -7,13 +7,13 @@
 //
 // TODO (миграция): сюда же позже переедут шум, база игрока, LOS.
 
-const SPAWN_OFFSET_X = 25; // на сколько блоков от игрока ставим моба
 const GROUND_SCAN_RADIUS = 16;
 
 // Перцепция: половина угла обзора игрока (град). 50 -> конус ~100°. Тюним по readout.
 const VIEW_HALF_FOV_DEG = 60;
 // Целимся в торс моба (~1.5 над ногами), а не в ступни — честнее для «смотрит на него».
-const MOB_AIM_HEIGHT = 1.5;
+// Экспортируется: spawn.js меряет FOV до торса кандидата той же высотой.
+export const MOB_AIM_HEIGHT = 1.5;
 
 /**
  * Мгновенная проверка окружения по блокам вокруг игрока (Enclosure Check).
@@ -76,14 +76,25 @@ export function updateBurrowDetection(player, session) {
  */
 export function isMobInPlayerView(player, mob, halfFovDeg = VIEW_HALF_FOV_DEG) {
     if (!mob?.isValid) return { seen: false, dot: -1 };
+    const m = mob.location;
+    // Целимся в торс (y + MOB_AIM_HEIGHT), а не в ступни.
+    return isPointInPlayerView(player, { x: m.x, y: m.y + MOB_AIM_HEIGHT, z: m.z }, halfFovDeg);
+}
 
+/**
+ * Ядро FOV-проверки для ПРОИЗВОЛЬНОЙ точки (переиспользуется спавном для «нет прямой
+ * видимости»: кандидат за спиной = вне конуса). Без учёта преград (окклюзию — позже).
+ * @param {Player} player
+ * @param {{x:number,y:number,z:number}} point — мировая точка (уже с нужной высотой)
+ * @returns {{seen: boolean, dot: number}} seen — в конусе ли; dot — косинус угла
+ */
+export function isPointInPlayerView(player, point, halfFovDeg = VIEW_HALF_FOV_DEG) {
     const eye = player.getHeadLocation();
     const view = player.getViewDirection();
-    const m = mob.location;
 
-    let tx = m.x - eye.x;
-    let ty = (m.y + MOB_AIM_HEIGHT) - eye.y;
-    let tz = m.z - eye.z;
+    let tx = point.x - eye.x;
+    let ty = point.y - eye.y;
+    let tz = point.z - eye.z;
     const len = Math.sqrt(tx * tx + ty * ty + tz * tz);
     if (len < 0.001) return { seen: true, dot: 1 };
     tx /= len; ty /= len; tz /= len;
@@ -91,6 +102,20 @@ export function isMobInPlayerView(player, mob, halfFovDeg = VIEW_HALF_FOV_DEG) {
     const dot = view.x * tx + view.y * ty + view.z * tz;
     const threshold = Math.cos(halfFovDeg * Math.PI / 180);
     return { seen: dot >= threshold, dot };
+}
+
+/**
+ * Все живые сущности Ларсена в измерении (для правила одного — см. selector).
+ * getEntities видит только загруженные чанки: орфаны в невыгруженных не тикают.
+ * @param {Dimension} dimension
+ * @returns {Entity[]}
+ */
+export function getLarsenEntities(dimension) {
+    try {
+        return dimension.getEntities({ type: "lars_chase:larsen" });
+    } catch (e) {
+        return [];
+    }
 }
 
 /**
@@ -103,21 +128,6 @@ export function updatePerception(player, session) {
     session.seenByPlayer = seen;
     session.viewDot = dot;
     return seen;
-}
-
-/**
- * Точка появления/переустановки моба: ~25 блоков от игрока, на твёрдой земле.
- * @returns {{x:number,y:number,z:number}|null} позиция на грунте либо null.
- * TODO: позже ставить за спиной/под случайным углом, а не всегда +X (восток).
- */
-export function computeSpawnPos(player) {
-    const loc = player.location;
-    const target = { x: loc.x + SPAWN_OFFSET_X, y: loc.y, z: loc.z };
-
-    const groundY = findPosOnGround(player, target);
-    if (groundY === null) return null;
-
-    return { x: target.x, y: groundY, z: target.z };
 }
 
 /**

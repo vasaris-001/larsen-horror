@@ -5,6 +5,7 @@ import { resetToDormant } from "./session";
 import { forceChase } from "./director/selector";
 import { pushAwayFrom } from "./servo/execution";
 import { getStage, refreshLiveMobTuning } from "./director/escalation";
+import { getLarsenEntities } from "./director/worldModel";
 
 const DEBAG_ITEM = "minecraft:stick";
 
@@ -46,7 +47,7 @@ function activateDebugListeners() {
         for (const player of world.getAllPlayers()) {
             const session = sessionsRef.get(player.id);
             if (!session) continue;
-            console.log(`[larsen] state=${session.state} intent=${session.intent?.name} stage=${getStage(player)} bandMin=${session.intent?.band?.min} budget=${session.intent?.budget} seen=${session.seenByPlayer} dot=${session.viewDot?.toFixed(2)} timer=${session.stateTimer} mobValid=${!!(session.mob?.isValid)}`);
+            console.log(`[larsen] state=${session.state} intent=${session.intent?.name} stage=${getStage(player)} bandMin=${session.intent?.band?.min} budget=${session.intent?.budget} seen=${session.seenByPlayer} dot=${session.viewDot?.toFixed(2)} retiring=${session.retiring} larsen=${getLarsenEntities(player.dimension).length} timer=${session.stateTimer} mobValid=${!!(session.mob?.isValid)}`);
         }
     }, DEBUG_TICK_UPDATE);
 

@@ -34,6 +34,7 @@ export function createSession(player) {
         stateTimer: 0,              // Счётчик текущей фазы/намерения (в тиках)
         burrowCounter: 0,           // Дебаунс закапывания (worldModel)
         exitCounter: 0,             // Дебаунс выхода из норы (в SIEGE)
+        retiring: false,            // Бесшовный цикл: игрок оторвался, ждём слепой зоны для смены декораций
         closeApproachUnlocked,
         lastPosition: player.location,
         audioContext: new AudioPressureContext() // "звуковое давление", тикает параллельно FSM
@@ -55,5 +56,6 @@ export function resetToDormant(session) {
     session.stateTimer = 0;
     session.burrowCounter = 0;
     session.exitCounter = 0;
+    session.retiring = false;
     session.pacingMode = null;
 }

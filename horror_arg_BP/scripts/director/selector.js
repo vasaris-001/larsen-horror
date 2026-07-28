@@ -15,14 +15,16 @@
 //   BURROW_WATCH  -> ACTIVE  + SIEGE
 //   COOLDOWN      -> DORMANT (intent == WITHDRAW)       моб убран, кулдаун до респавна
 
-import { EntityState, TIMERS, LEASH_MAX } from "../config";
+import { EntityState, TIMERS, SPAWN } from "../config";
 import { INTENTS } from "./intents";
-import { updateBurrowDetection, computeSpawnPos, updatePerception } from "./worldModel";
+import { updateBurrowDetection, updatePerception, getLarsenEntities } from "./worldModel";
+import { computeSpawnPos } from "./spawn";
 import { tune, getStage } from "./escalation";
 import {
-    spawnMob, repositionMob, despawnMob, triggerMobEvent, applyIntent
+    spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent
 } from "../servo/execution";
 import { horizontalDistance } from "../geometry";
+import { directorSession } from "../session";
 
 /**
  * Один тик Директора для одного игрока. Вызывается из главного цикла main.js.
@@ -57,8 +59,8 @@ function runDormant(player, session) {
         console.log(`[larsen] WITHDRAW истёк -> разблокирована close-approach, респавн в STALK`);
     }
 
-    const pos = computeSpawnPos(player);
-    if (!pos) return; // земля не найдена — пробуем на следующем тике
+    const pos = computeSpawnPos(player, session);
+    if (!pos) return; // валидной точки за спиной нет — пробуем на следующем тике
 
     enterStalk(player, session, pos);
 }
@@ -79,18 +81,67 @@ function runActiveIntent(player, session, isEnclosed) {
 }
 
 /**
- * Страховка перманентности (бывший Director backstop в HUNTING): ваниль держит
- * цель только в follow_range — если моб исчез или отстал за поводок, возвращаем.
+ * Бесшовный цикл присутствия (заменяет старый leash-телепорт, который «попал» мобом на
+ * глазах). Держит иллюзию одного бессмертного моба: и появление, и исчезновение — вне FOV.
+ *   1. Правило одного — подмести орфанов.
+ *   2. Моба нет (умер/выгрузился) -> спавн за спиной в слепом конусе.
+ *   3. Игрок оторвался > BREAKAWAY -> retiring; «смена декораций» происходит ТОЛЬКО когда
+ *      моб вне поля зрения (seenByPlayer=false): despawn здесь + респавн за спиной.
+ *   4. Игрок вернулся ближе RECOVER во время retiring -> отмена, тот же моб (без мигания).
  */
 function ensureMobPresence(player, session) {
+    reconcileSingleton(player, session);
+
     if (!session.mob?.isValid) {
-        const pos = computeSpawnPos(player);
-        if (pos) spawnMob(player, session, pos, getStage(player)); // моб умер/выгрузился — заспавнить заново
+        session.retiring = false;
+        trySeamlessSpawn(player, session);
         return;
     }
-    if (horizontalDistance(player.location, session.mob.location) > LEASH_MAX) {
-        const pos = computeSpawnPos(player);
-        if (pos) repositionMob(session, pos); // отстал — подтянуть, ваниль пере-захватит цель
+
+    const dist = horizontalDistance(player.location, session.mob.location);
+    if (dist > SPAWN.BREAKAWAY && !session.retiring) {
+        session.retiring = true;
+        console.log(`[larsen] retiring: отрыв d=${dist.toFixed(1)} > ${SPAWN.BREAKAWAY} — жду слепой зоны`);
+    }
+
+    if (session.retiring) {
+        if (dist <= SPAWN.RECOVER) {
+            session.retiring = false; // игрок вернулся — оставляем моба, ничего не мигает
+            console.log(`[larsen] retiring отменён: игрок вернулся d=${dist.toFixed(1)} <= ${SPAWN.RECOVER}`);
+        } else if (!session.seenByPlayer) {
+            // моб вне поля зрения -> смена декораций: убрать здесь, родить за спиной
+            console.log(`[larsen] смена декораций: моб вне FOV -> to_hidden + респавн`);
+            despawnMob(session);
+            trySeamlessSpawn(player, session);
+            session.retiring = false;
+        }
+        // иначе моб ещё в FOV — ждём слепой зоны, моб продолжает как есть
+    }
+}
+
+/**
+ * Спавн за спиной в слепом конусе (spawn.js гарантирует точку вне FOV и на грунте).
+ * Нет валидной точки в этот тик -> просто ждём следующего (моба нет — не страшно).
+ */
+function trySeamlessSpawn(player, session) {
+    const pos = computeSpawnPos(player, session);
+    if (!pos) return;
+    spawnMob(player, session, pos, getStage(player));
+    console.log(`[larsen] бесшовный спавн за спиной: d=${horizontalDistance(player.location, pos).toFixed(1)} стадия=${getStage(player)}`);
+}
+
+/**
+ * Правило одного: держим ровно один живой Ларсен на сессию. keep-set — все валидные
+ * session.mob активных сессий (SP -> один); любой прочий Ларсен в измерении = орфан
+ * (релоад/дубль), убираем. getEntities видит только загруженные чанки — этого достаточно.
+ */
+function reconcileSingleton(player, session) {
+    const keep = new Set();
+    for (const s of directorSession.values()) {
+        if (s.mob?.isValid) keep.add(s.mob.id);
+    }
+    for (const mob of getLarsenEntities(player.dimension)) {
+        if (!keep.has(mob.id)) removeMob(mob);
     }
 }
 
@@ -146,7 +197,7 @@ function enterStalk(player, session, pos) {
     setIntent(player, session, EntityState.ACTIVE, INTENTS.STALK); // intent ДО spawnMob (applyIntent берёт его)
     session.pacingMode = null;
     spawnMob(player, session, pos, getStage(player));
-    console.log(`[larsen] игрок ${player.name}: -> ACTIVE/STALK (спавн, стадия ${getStage(player)})`);
+    console.log(`[larsen] игрок ${player.name}: -> ACTIVE/STALK (спавн d=${horizontalDistance(player.location, pos).toFixed(1)}, стадия ${getStage(player)})`);
 }
 
 function enterSiege(player, session) {

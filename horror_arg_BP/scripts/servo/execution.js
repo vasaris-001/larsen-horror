@@ -67,28 +67,23 @@ export function spawnMob(player, session, pos, stage) {
 }
 
 /**
- * Переустановка живого моба на готовую позицию (Director backstop / поводок).
- * Телепорт, а не респавн: та же Entity и её состояние сохраняются, ваниль сама
- * пере-захватит цель в ближайший тик.
- */
-export function repositionMob(session, pos) {
-    const mob = session.mob;
-    if (!mob?.isValid) return;
-
-    try {
-        mob.teleport(pos, { dimension: mob.dimension });
-    } catch (e) {
-        console.warn(`[lars_chase] reposition failed: ${e}`);
-    }
-}
-
-/**
  * Убирает моба со сцены (WITHDRAW): событие to_hidden -> instant_despawn.
  * Живая ссылка гаснет сама (isValid=false), сессия занулит её при необходимости.
  */
 export function despawnMob(session) {
     triggerMobEvent(session.mob, "lars_chase:to_hidden");
     session.mob = null;
+}
+
+/**
+ * Жёсткое удаление ПРОИЗВОЛЬНОЙ сущности (правило одного: подмести орфана-Ларсена, не
+ * привязанного к сессии). Отлично от despawnMob — тот шлёт событие по session.mob.
+ * @param {Entity} mob
+ */
+export function removeMob(mob) {
+    if (mob?.isValid) {
+        try { mob.remove(); } catch (e) {}
+    }
 }
 
 /**
