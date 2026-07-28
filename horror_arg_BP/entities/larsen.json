@@ -5,7 +5,21 @@
             "identifier": "lars_chase:larsen",
             "spawn_category": "monster",
             "is_summonable": true,
-            "is_spawnable": true
+            "is_spawnable": true,
+            "properties": {
+                "lars_chase:intent": {
+                    "type": "enum",
+                    "values": ["observe", "stalk", "chase", "siege", "withdraw"],
+                    "default": "stalk",
+                    "client_sync": true
+                },
+                "lars_chase:stage": {
+                    "type": "int",
+                    "range": [1, 4],
+                    "default": 1,
+                    "client_sync": true
+                }
+            }
         },
         "component_groups": {
             "lars_chase:state_hunting": {

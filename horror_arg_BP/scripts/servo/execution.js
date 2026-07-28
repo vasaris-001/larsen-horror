@@ -15,20 +15,34 @@ export function triggerMobEvent(mob, eventName) {
 }
 
 /**
- * Применяет намерение к мобу. Пока это только гейт боя: урон включается/
- * выключается через combat-группы по полю intent.melee — само поведение
- * melee_attack (движок преследования) при этом не трогается.
- *
- * (Шаг 8 добавит сюда mob.setProperty("lars_chase:intent", ...) для RP.)
+ * Применяет намерение к мобу. Гейт боя (урон вкл/выкл через combat-группы по
+ * intent.melee — melee_attack не трогаем) + зеркалит намерение в entity property
+ * для RP (Моланг читает позу/скорость анимации по lars_chase:intent).
  *
  * @param {Entity} mob
- * @param {{melee: boolean}} intent — объект намерения (см. director/intents.js)
+ * @param {{melee: boolean, name: string}} intent — объект намерения (см. director/intents.js)
  */
 export function applyIntent(mob, intent) {
     triggerMobEvent(
         mob,
         intent.melee ? "lars_chase:combat_lethal" : "lars_chase:combat_disabled"
     );
+    // RP-мост: enum-значения property = intent.name в нижнем регистре.
+    if (mob?.isValid) {
+        try { mob.setProperty("lars_chase:intent", intent.name.toLowerCase()); } catch (e) {}
+    }
+}
+
+/**
+ * Пишет стадию эскалации в entity property (RP: модель/текстура/материал по
+ * lars_chase:stage). Стадия приходит АРГУМЕНТОМ — servo не знает про director/escalation.
+ * @param {Entity} mob
+ * @param {number} stage — 1..4
+ */
+export function writeMobStage(mob, stage) {
+    if (mob?.isValid) {
+        try { mob.setProperty("lars_chase:stage", stage); } catch (e) {}
+    }
 }
 
 /**
@@ -38,13 +52,15 @@ export function applyIntent(mob, intent) {
  * @param {Player} player
  * @param {object} session
  * @param {{x:number,y:number,z:number}} pos
+ * @param {number} stage — стадия эскалации игрока (пишется в property свежего моба)
  */
-export function spawnMob(player, session, pos) {
+export function spawnMob(player, session, pos, stage) {
     try {
         const mob = player.dimension.spawnEntity("lars_chase:larsen", pos);
         session.mob = mob;
         triggerMobEvent(mob, "lars_chase:to_hunting");
-        applyIntent(mob, session.intent); // гейт боя по намерению (STALK -> combat_disabled)
+        applyIntent(mob, session.intent); // гейт боя + RP-мост намерения (STALK -> combat_disabled)
+        writeMobStage(mob, stage);         // свежий моб рождается на актуальной стадии (§7.4)
     } catch (e) {
         console.warn(`[lars_chase] spawn failed: ${e}`);
     }

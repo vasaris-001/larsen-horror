@@ -5,6 +5,10 @@
 // и выполняет переходы, дёргая действия из execution (servo). Макро-фаза здесь
 // только DORMANT/ACTIVE; что делает живой моб — задаёт session.intent.
 //
+// ВАЖНО (эскалация): session.intent — это ТЮНЕНАЯ КОПИЯ (escalation.tune), не
+// синглтон INTENTS.X. Поэтому диспетчер сравнивает по intent.name, НЕ по ===.
+// setIntent прогоняет базовое намерение через tune по текущей стадии игрока.
+//
 // Отображение старого FSM на новую модель:
 //   SPAWN_PENDING -> DORMANT (intent != WITHDRAW)      ждём стартового спавна
 //   HUNTING       -> ACTIVE  + STALK
@@ -14,10 +18,11 @@
 import { EntityState, TIMERS, LEASH_MAX } from "../config";
 import { INTENTS } from "./intents";
 import { updateBurrowDetection, computeSpawnPos, updatePerception } from "./worldModel";
+import { tune, getStage } from "./escalation";
 import {
     spawnMob, repositionMob, despawnMob, triggerMobEvent, applyIntent
 } from "../servo/execution";
-import { horizontalDistance } from "../directorState";
+import { horizontalDistance } from "../geometry";
 
 /**
  * Один тик Директора для одного игрока. Вызывается из главного цикла main.js.
@@ -39,8 +44,9 @@ export function runSelector(player, session) {
 
 function runDormant(player, session) {
     // Два вида ожидания: стартовое и пост-SIEGE кулдаун (intent == WITHDRAW).
-    const withdrawing = session.intent === INTENTS.WITHDRAW;
-    const wait = withdrawing ? TIMERS.COOLDOWN : TIMERS.SPAWN_PENDING;
+    // Длительность WITHDRAW-кулдауна = тюненый intent.budget (стадия его укорачивает).
+    const withdrawing = session.intent.name === "WITHDRAW";
+    const wait = withdrawing ? session.intent.budget : TIMERS.SPAWN_PENDING;
 
     if (session.stateTimer < wait) return;
 
@@ -60,14 +66,14 @@ function runDormant(player, session) {
 // --- ACTIVE: диспетчер по намерению --------------------------------------
 
 function runActiveIntent(player, session, isEnclosed) {
-    if (session.intent === INTENTS.STALK) {
+    if (session.intent.name === "STALK") {
         ensureMobPresence(player, session); // backstop перманентности — только в STALK
         if (isEnclosed) enterSiege(player, session);
         // Вход STALK -> CHASE пока только через debug-форс (forceChase). Реальный
         // триггер (LOS/шум) — отдельный шаг.
-    } else if (session.intent === INTENTS.SIEGE) {
+    } else if (session.intent.name === "SIEGE") {
         runSiege(player, session, isEnclosed);
-    } else if (session.intent === INTENTS.CHASE) {
+    } else if (session.intent.name === "CHASE") {
         runChase(player, session);
     }
 }
@@ -79,7 +85,7 @@ function runActiveIntent(player, session, isEnclosed) {
 function ensureMobPresence(player, session) {
     if (!session.mob?.isValid) {
         const pos = computeSpawnPos(player);
-        if (pos) spawnMob(player, session, pos); // моб умер/выгрузился — заспавнить заново
+        if (pos) spawnMob(player, session, pos, getStage(player)); // моб умер/выгрузился — заспавнить заново
         return;
     }
     if (horizontalDistance(player.location, session.mob.location) > LEASH_MAX) {
@@ -101,7 +107,7 @@ function runSiege(player, session, isEnclosed) {
     if (session.exitCounter >= 2) {
         // Вышел вовремя -> назад в STALK (close-approach НЕ разблокируем).
         console.log(`[larsen] игрок ${player.name}: SIEGE -> STALK (вышел вовремя)`);
-        setIntent(session, EntityState.ACTIVE, INTENTS.STALK);
+        setIntent(player, session, EntityState.ACTIVE, INTENTS.STALK);
         session.pacingMode = null;
         triggerMobEvent(session.mob, "lars_chase:to_hunting");
         applyIntent(session.mob, session.intent);
@@ -109,7 +115,7 @@ function runSiege(player, session, isEnclosed) {
         // Не вышел -> WITHDRAW: моб исчезает, уходим в DORMANT-кулдаун.
         console.log(`[larsen] игрок ${player.name}: SIEGE -> WITHDRAW (таймаут ${TIMERS.BURROW_TIMEOUT})`);
         despawnMob(session);
-        setIntent(session, EntityState.DORMANT, INTENTS.WITHDRAW);
+        setIntent(player, session, EntityState.DORMANT, INTENTS.WITHDRAW);
     }
 }
 
@@ -119,7 +125,7 @@ function runChase(player, session) {
     // Моб погиб/выгрузился посреди рывка — считаем рывок завершённым.
     if (!session.mob?.isValid) {
         despawnMob(session);
-        setIntent(session, EntityState.DORMANT, INTENTS.WITHDRAW);
+        setIntent(player, session, EntityState.DORMANT, INTENTS.WITHDRAW);
         return;
     }
 
@@ -128,7 +134,7 @@ function runChase(player, session) {
     if (session.stateTimer >= session.intent.budget) {
         console.log(`[larsen] игрок ${player.name}: CHASE -> WITHDRAW (бюджет ${session.intent.budget})`);
         despawnMob(session);
-        setIntent(session, EntityState.DORMANT, INTENTS.WITHDRAW);
+        setIntent(player, session, EntityState.DORMANT, INTENTS.WITHDRAW);
     }
     // Пока бюджет не истёк — ведёт ваниль (melee_attack reach 2 + speed_catchup),
     // скрипту тут делать нечего.
@@ -137,21 +143,21 @@ function runChase(player, session) {
 // --- Переходы ------------------------------------------------------------
 
 function enterStalk(player, session, pos) {
-    setIntent(session, EntityState.ACTIVE, INTENTS.STALK); // intent ДО spawnMob (applyIntent берёт его)
+    setIntent(player, session, EntityState.ACTIVE, INTENTS.STALK); // intent ДО spawnMob (applyIntent берёт его)
     session.pacingMode = null;
-    spawnMob(player, session, pos);
-    console.log(`[larsen] игрок ${player.name}: -> ACTIVE/STALK (спавн)`);
+    spawnMob(player, session, pos, getStage(player));
+    console.log(`[larsen] игрок ${player.name}: -> ACTIVE/STALK (спавн, стадия ${getStage(player)})`);
 }
 
 function enterSiege(player, session) {
-    setIntent(session, EntityState.ACTIVE, INTENTS.SIEGE);
+    setIntent(player, session, EntityState.ACTIVE, INTENTS.SIEGE);
     triggerMobEvent(session.mob, "lars_chase:to_burrow_watch");
     session.exitCounter = 0;
     console.log(`[larsen] игрок ${player.name}: STALK -> SIEGE (закопался)`);
 }
 
 function enterChase(player, session) {
-    setIntent(session, EntityState.ACTIVE, INTENTS.CHASE);
+    setIntent(player, session, EntityState.ACTIVE, INTENTS.CHASE);
     triggerMobEvent(session.mob, "lars_chase:speed_catchup"); // быстрый ход (CHASE не пасётся)
     applyIntent(session.mob, session.intent);                 // гейт боя -> combat_lethal (damage 7)
     console.log(`[larsen] игрок ${player.name}: -> CHASE (рывок, бюджет ${session.intent.budget})`);
@@ -171,9 +177,11 @@ export function forceChase(player, session) {
 /**
  * Атомарная смена фазы+намерения со сбросом таймера фазы. Один чокпоинт, чтобы
  * таймер всегда мерился от начала текущего намерения (аналог старого changeState).
+ * Прогоняет базовое намерение через tune по текущей стадии игрока → session.intent
+ * всегда хранит ТЮНЕНУЮ КОПИЮ (см. шапку файла), а не синглтон INTENTS.X.
  */
-function setIntent(session, state, intent) {
+function setIntent(player, session, state, rawIntent) {
     session.state = state;
-    session.intent = intent;
+    session.intent = tune(rawIntent, getStage(player));
     session.stateTimer = 0;
 }

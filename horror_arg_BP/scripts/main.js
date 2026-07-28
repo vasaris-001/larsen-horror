@@ -3,7 +3,8 @@ import { initDebug } from "./debugUtils";
 import { MAIN_TICK_UPDATE } from "./config";
 import { directorSession, createSession } from "./session";
 import { runSelector } from "./director/selector";
-import "./pacing.js"; // side-effect: регистрирует интервал пейсинга (servo)
+import "./servo/pacing.js"; // side-effect: регистрирует интервал пейсинга (servo)
+import "./director/milestones.js"; // side-effect: регистрирует ловцы вех (эскалация)
 
 // main.js — только проводка: подписки, тик-луп, аудио. Все решения — в selector.js.
 

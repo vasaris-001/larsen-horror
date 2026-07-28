@@ -16,7 +16,9 @@
 //   pressureMul: number    — множитель звукового давления (audioPressure)
 //
 // ВАЖНО: объекты заморожены. session.intent ссылается на общий синглтон, поэтому
-// мутировать его нельзя — tune(intent, stage) (Шаг 7) обязан возвращать КОПИЮ.
+// мутировать его нельзя — tune(intent, stage) (escalation.js) обязан возвращать КОПИЮ.
+
+import { TIMERS } from "../config";
 
 function deepFreeze(obj) {
     for (const value of Object.values(obj)) {
@@ -51,12 +53,14 @@ export const INTENTS = deepFreeze({
     },
 
     // Отход/кулдаун: моба нет (despawn), давления и пейсинга нет.
+    // budget = длительность DORMANT-кулдауна; читается в selector.runDormant.
+    // База = TIMERS.COOLDOWN (честит FAST_TIMERS); escalation.tune её укорачивает по стадии.
     WITHDRAW: {
         name: "WITHDRAW",
         band: { min: 60, max: Infinity },
         margin: 0,
         melee: false,
-        budget: 6000,
+        budget: TIMERS.COOLDOWN,
         anchor: "player",
         paced: false,
         pressureMul: 0.0

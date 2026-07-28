@@ -1,15 +1,15 @@
 // ==========================================
-// PACING GOVERNOR
+// PACING GOVERNOR (servo)
 // ==========================================
-// Микро-FSM, живущий ВНУТРИ макро-состояния HUNTING.
-// Задача: держать моба в полосе 15–35 блоков по горизонтали —
-// не догоняя и не отставая.
+// Микро-FSM внутри ACTIVE-фазы: держит моба в полосе намерения (intent.band) по
+// горизонтали — не догоняя и не отставая. Полоса приходит из session.intent, не
+// из констант, поэтому пейсинг не знает, кто и как её задал.
 
 import { system, world } from "@minecraft/server";
-import { directorSession } from "./session";
-import { EntityState, PACING } from "./config";
-import { triggerMobEvent } from "./servo/execution";
-import { horizontalDistance } from "./directorState";
+import { directorSession } from "../session";
+import { EntityState, PACING } from "../config";
+import { triggerMobEvent } from "./execution";
+import { horizontalDistance } from "../geometry";
 
 const PacingMode = {
     CATCHUP: "CATCHUP",

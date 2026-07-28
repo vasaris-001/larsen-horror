@@ -4,14 +4,21 @@ import { DEBUG_MODE, DEBUG_TICK_UPDATE } from "./config";
 import { resetToDormant } from "./session";
 import { forceChase } from "./director/selector";
 import { pushAwayFrom } from "./servo/execution";
+import { getStage, refreshLiveMobTuning } from "./director/escalation";
 
 const DEBAG_ITEM = "minecraft:stick";
 
 const DEBAG_COMMANDS = {
     CLEAR: 0,
     CHASE: 1,
-    REPEL: 2
+    REPEL: 2,
+    STAGE: 3
 };
+
+// Форс-стадии минуя честные вехи (§8.4): телепорт в любую точку дуги для проверки.
+const STAGE_MAX = 4;
+// Флаги вех, которые debug-clear сбрасывает (чтобы эскалацию можно было пере-тестить).
+const MILESTONE_FLAGS = ["lars_milestone_nether_first"];
 
 // Зонд отхода (Шаг 6): пока session._repelProbe включён — толкаем моба прочь
 // каждые REPEL_PROBE_INTERVAL тиков силой REPEL_PROBE_STRENGTH.
@@ -34,10 +41,12 @@ export function initDebug(directorSession) {
 }
 
 function activateDebugListeners() {
-    // 1. Дамп состояний каждые 10 секунд
+    // 1. Дамп состояний каждые 10 секунд (по онлайн-игрокам — нужен player для getStage)
     system.runInterval(() => {
-        for (const [playerId, session] of sessionsRef.entries()) {
-            console.log(`[larsen] state=${session.state} intent=${session.intent?.name} seen=${session.seenByPlayer} dot=${session.viewDot?.toFixed(2)} timer=${session.stateTimer} mobValid=${!!(session.mob?.isValid)}`);
+        for (const player of world.getAllPlayers()) {
+            const session = sessionsRef.get(player.id);
+            if (!session) continue;
+            console.log(`[larsen] state=${session.state} intent=${session.intent?.name} stage=${getStage(player)} bandMin=${session.intent?.band?.min} budget=${session.intent?.budget} seen=${session.seenByPlayer} dot=${session.viewDot?.toFixed(2)} timer=${session.stateTimer} mobValid=${!!(session.mob?.isValid)}`);
         }
     }, DEBUG_TICK_UPDATE);
 
@@ -65,7 +74,8 @@ function openDebagUI(player) {
         .body("options:")
         .button("!clear")
         .button("!chase")
-        .button("!repel");
+        .button("!repel")
+        .button("!stage+");
 
     form.show(player).then(response => {
         if (response.canceled || response.selection === undefined) return;
@@ -88,9 +98,13 @@ function _handleInput(player, btn) {
     switch (btn) {
         case DEBAG_COMMANDS.CLEAR:
 
-            player.sendMessage("§c[Director Dev] Удаление моба и сброс...");
+            player.sendMessage("§c[Director Dev] Удаление моба и сброс (+ стадия→1, вехи сброшены)...");
             if (session.mob && session.mob.isValid) session.mob.remove();
             resetToDormant(session); // сброс в спячку: селектор заспавнит заново
+            // Debug-only: сбрасываем стадию и флаги вех, чтобы эскалацию можно было
+            // пере-тестить. В реальной игре стадия монотонна (§0.2) — трогаем ТОЛЬКО тут.
+            player.setDynamicProperty("lars_chase:stage", 1);
+            for (const flag of MILESTONE_FLAGS) player.setDynamicProperty(flag, undefined);
 
             break;
 
@@ -114,6 +128,18 @@ function _handleInput(player, btn) {
             }
             session._repelProbe = !session._repelProbe;
             player.sendMessage(`§b[Director Dev] repel-impulse ${session._repelProbe ? "ON" : "OFF"} — смотри: отходит плавно / floaty / навигация перебарывает?`);
+
+            break;
+
+        case DEBAG_COMMANDS.STAGE:
+
+            // Форс стадии минуя вехи (§8.4): +1 до потолка, живой моб пере-тюнится сразу.
+            {
+                const next = Math.min(getStage(player) + 1, STAGE_MAX);
+                player.setDynamicProperty("lars_chase:stage", next);
+                if (session.mob?.isValid) refreshLiveMobTuning(player, session);
+                player.sendMessage(`§d[Director Dev] стадия -> ${next}${next >= STAGE_MAX ? " (потолок)" : ""}. Смотри дамп: bandMin/budget едут по таблице.`);
+            }
 
             break;
     }
