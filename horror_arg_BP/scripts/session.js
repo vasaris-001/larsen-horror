@@ -14,6 +14,9 @@ import { INTENTS } from "./director/intents";
  */
 export const directorSession = new Map();
 
+// Безопасный дефолт светового контекста до первого замера (светло => нелетально, не день).
+const SAFE_LIGHT = { total: 15, sky: 15, playerSafe: true, daylight: false, mobLit: false };
+
 /**
  * Идемпотентно создаёт (или возвращает существующую) сессию игрока.
  * @param {Player} player
@@ -35,6 +38,10 @@ export function createSession(player) {
         burrowCounter: 0,           // Дебаунс закапывания (worldModel)
         exitCounter: 0,             // Дебаунс выхода из норы (в SIEGE)
         retiring: false,            // Бесшовный цикл: игрок оторвался, ждём слепой зоны для смены декораций
+        light: SAFE_LIGHT,          // Световой контекст {total,sky,playerSafe,daylight,mobLit}; считается каждый тик
+        lightHeld: false,           // П.1: моб отпрянул в тьму и держится на кромке освещённого кармана
+        daytime: false,             // П.2: дневной режим (пассивен, OBSERVE) вместо охоты
+        combatMode: null,           // Текущая combat-группа: true=lethal, false=disabled, null=не выставлена
         closeApproachUnlocked,
         lastPosition: player.location,
         audioContext: new AudioPressureContext() // "звуковое давление", тикает параллельно FSM
@@ -57,5 +64,9 @@ export function resetToDormant(session) {
     session.burrowCounter = 0;
     session.exitCounter = 0;
     session.retiring = false;
+    session.light = SAFE_LIGHT;
+    session.lightHeld = false;
+    session.daytime = false;
+    session.combatMode = null;
     session.pacingMode = null;
 }

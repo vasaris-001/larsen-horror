@@ -5,6 +5,7 @@ import { directorSession, createSession } from "./session";
 import { runSelector } from "./director/selector";
 import "./servo/pacing.js"; // side-effect: регистрирует интервал пейсинга (servo)
 import "./director/milestones.js"; // side-effect: регистрирует ловцы вех (эскалация)
+import "./director/combatGuard.js"; // side-effect: свет гасит урон larsen (перехват entityHurt)
 
 // main.js — только проводка: подписки, тик-луп, аудио. Все решения — в selector.js.
 

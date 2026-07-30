@@ -15,13 +15,14 @@
 //   BURROW_WATCH  -> ACTIVE  + SIEGE
 //   COOLDOWN      -> DORMANT (intent == WITHDRAW)       моб убран, кулдаун до респавна
 
-import { EntityState, TIMERS, SPAWN } from "../config";
+import { EntityState, TIMERS, SPAWN, LIGHT_RECOIL_DIST, LIGHT_RECOIL_STRENGTH } from "../config";
 import { INTENTS } from "./intents";
 import { updateBurrowDetection, updatePerception, getLarsenEntities } from "./worldModel";
 import { computeSpawnPos } from "./spawn";
 import { tune, getStage } from "./escalation";
+import { updateLightContext } from "./light";
 import {
-    spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent
+    spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent, setCombatGroup, pushAwayFrom
 } from "../servo/execution";
 import { horizontalDistance } from "../geometry";
 import { directorSession } from "../session";
@@ -31,15 +32,83 @@ import { directorSession } from "../session";
  */
 export function runSelector(player, session) {
     const isEnclosed = updateBurrowDetection(player, session);
-    updatePerception(player, session); // foundation-сенс «игрок видит моба» (пока только для debug)
+    updatePerception(player, session);    // сенс «игрок видит моба» -> session.seenByPlayer
+    updateLightContext(player, session);  // свет -> session.light {playerSafe, daylight, ...}
 
     if (session.state === EntityState.DORMANT) {
         runDormant(player, session);
         return;
     }
 
-    // ACTIVE — за поведение отвечает намерение.
+    // ACTIVE — светобоязнь может сменить намерение/поведение ДО обычного диспетчера.
+    resolveLightBehavior(player, session);
     runActiveIntent(player, session, isEnclosed);
+    resolveCombatGate(session); // гейт летальности по свету (единый владелец combat-группы)
+}
+
+/**
+ * Светобоязнь (LIGHT_SAFETY §3): свет меняет ПОВЕДЕНИЕ моба. Приоритет в тике:
+ *   1. daylight (открытый день) -> дневной режим: пассивен, выслеживает (OBSERVE), не хантит.
+ *   2. playerSafe && !daylight (локальный освещённый карман) -> отпрянуть в тьму и держаться на кромке.
+ *   3. игрок в тьме -> вернуть охоту.
+ * Гейтит именно ПОЗУ/присутствие; летальность отдельно у resolveCombatGate + combatGuard.
+ */
+function resolveLightBehavior(player, session) {
+    const mob = session.mob;
+    if (!mob?.isValid) { session.lightHeld = false; return; }
+    const L = session.light;
+
+    // 1. День -> дневной пассивный режим.
+    if (L.daylight) {
+        session.lightHeld = false; // enterObserve вернёт в hunting-группу (снимет state_lightheld)
+        if (!session.daytime) enterObserve(player, session);
+        return;
+    }
+    // Вышли из дня -> возобновить охоту.
+    if (session.daytime) {
+        exitDaytime(player, session);
+    }
+
+    // 2. Локальный освещённый карман -> кромка: отпрянуть в тьму, держаться на дистанции.
+    if (L.playerSafe) {
+        const dist = horizontalDistance(player.location, mob.location);
+        if (dist < LIGHT_RECOIL_DIST) {
+            if (!session.lightHeld) {
+                triggerMobEvent(mob, "lars_chase:to_lightheld"); // снять melee_attack: нет замаха/наскока
+                session.lightHeld = true;
+                session.combatMode = null;
+                console.log(`[larsen] кромка света: отпрянул в тьму (d=${dist.toFixed(1)})`);
+            }
+            pushAwayFrom(mob, player.location, LIGHT_RECOIL_STRENGTH); // импульс от света + поворот туда
+        }
+        // dist >= LIGHT_RECOIL_DIST: держит позицию (movement 0), ждёт на кромке.
+        return;
+    }
+
+    // 3. Игрок в тьме -> если держались на кромке, вернуть охоту.
+    if (session.lightHeld) {
+        triggerMobEvent(mob, "lars_chase:to_hunting");
+        session.lightHeld = false;
+        session.combatMode = null;
+        console.log(`[larsen] игрок вернулся в тьму -> охота возобновлена`);
+    }
+}
+
+/**
+ * Гейт летальности — ЕДИНСТВЕННЫЙ владелец combat-группы моба. Урон разрешён, только если
+ * намерение его допускает (intent.melee) И игрок в темноте (!playerSafe). Группу шлём ТОЛЬКО
+ * на смену режима (session.combatMode), иначе это triggerEvent каждый тик впустую.
+ * Свет гейтит СТРОГО летальность — преследование/перцепцию/присутствие НЕ трогает (§3).
+ */
+function resolveCombatGate(session) {
+    const mob = session.mob;
+    if (!mob?.isValid) return;
+
+    const desiredLethal = session.intent.melee && !session.light.playerSafe;
+    if (desiredLethal !== session.combatMode) {
+        setCombatGroup(mob, desiredLethal);
+        session.combatMode = desiredLethal;
+    }
 }
 
 // --- DORMANT: моба нет, ждём спавна --------------------------------------
@@ -68,14 +137,16 @@ function runDormant(player, session) {
 // --- ACTIVE: диспетчер по намерению --------------------------------------
 
 function runActiveIntent(player, session, isEnclosed) {
-    if (session.intent.name === "STALK") {
-        ensureMobPresence(player, session); // backstop перманентности — только в STALK
-        if (isEnclosed) enterSiege(player, session);
+    const name = session.intent.name;
+    if (name === "STALK" || name === "OBSERVE") {
+        // Оба «присутствуют и пасутся на дистанции» -> нужен backstop перманентности.
+        ensureMobPresence(player, session);
+        if (name === "STALK" && isEnclosed) enterSiege(player, session);
         // Вход STALK -> CHASE пока только через debug-форс (forceChase). Реальный
         // триггер (LOS/шум) — отдельный шаг.
-    } else if (session.intent.name === "SIEGE") {
+    } else if (name === "SIEGE") {
         runSiege(player, session, isEnclosed);
-    } else if (session.intent.name === "CHASE") {
+    } else if (name === "CHASE") {
         runChase(player, session);
     }
 }
@@ -127,6 +198,7 @@ function trySeamlessSpawn(player, session) {
     const pos = computeSpawnPos(player, session);
     if (!pos) return;
     spawnMob(player, session, pos, getStage(player));
+    session.combatMode = null; // свежая сущность -> combat-группу пере-применит resolveCombatGate
     console.log(`[larsen] бесшовный спавн за спиной: d=${horizontalDistance(player.location, pos).toFixed(1)} стадия=${getStage(player)}`);
 }
 
@@ -180,6 +252,10 @@ function runChase(player, session) {
         return;
     }
 
+    // Держится на кромке света (игрок в освещённом кармане) -> бюджет НЕ тикает: моб ждёт
+    // сколько угодно, не уходит («загнан, но жив», §3/§5). Таймер пойдёт снова в тьме.
+    if (session.lightHeld) return;
+
     // Бюджет-часы = stateTimer (обнулён в setIntent при входе). Истёк -> ВСЕГДА
     // выход в WITHDRAW: из CHASE нельзя застрять, даже если игрок стоит на месте.
     if (session.stateTimer >= session.intent.budget) {
@@ -210,8 +286,30 @@ function enterSiege(player, session) {
 function enterChase(player, session) {
     setIntent(player, session, EntityState.ACTIVE, INTENTS.CHASE);
     triggerMobEvent(session.mob, "lars_chase:speed_catchup"); // быстрый ход (CHASE не пасётся)
-    applyIntent(session.mob, session.intent);                 // гейт боя -> combat_lethal (damage 7)
-    console.log(`[larsen] игрок ${player.name}: -> CHASE (рывок, бюджет ${session.intent.budget})`);
+    applyIntent(session.mob, session.intent);                 // RP-property (combat теперь у гейта света)
+    resolveCombatGate(session);                               // применить летальность сразу (по текущему свету)
+    console.log(`[larsen] игрок ${player.name}: -> CHASE (рывок, бюджет ${session.intent.budget}, свет ${session.light.playerSafe ? "безопасно" : "тьма"})`);
+}
+
+// --- Дневной режим: пассивен, выслеживает на расстоянии (не хантит) -------
+
+function enterObserve(player, session) {
+    setIntent(player, session, EntityState.ACTIVE, INTENTS.OBSERVE);
+    session.pacingMode = null;
+    session.daytime = true;
+    triggerMobEvent(session.mob, "lars_chase:to_hunting"); // пасётся на дистанции 30-60 (state_hunting)
+    applyIntent(session.mob, session.intent);              // RP-property OBSERVE
+    // ХУК: здесь позже дневной планировщик будет чередовать OBSERVE <-> SABOTAGE (диверсии со средой).
+    console.log(`[larsen] дневной режим -> OBSERVE (выслеживание на расстоянии)`);
+}
+
+function exitDaytime(player, session) {
+    setIntent(player, session, EntityState.ACTIVE, INTENTS.STALK);
+    session.pacingMode = null;
+    session.daytime = false;
+    triggerMobEvent(session.mob, "lars_chase:to_hunting");
+    applyIntent(session.mob, session.intent);
+    console.log(`[larsen] день кончился -> STALK (охота возобновлена)`);
 }
 
 /**
@@ -235,4 +333,5 @@ function setIntent(player, session, state, rawIntent) {
     session.state = state;
     session.intent = tune(rawIntent, getStage(player));
     session.stateTimer = 0;
+    session.combatMode = null; // новое намерение -> combat-группу пере-применит resolveCombatGate
 }

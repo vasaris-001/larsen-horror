@@ -66,7 +66,7 @@ export const INTENTS = deepFreeze({
         pressureMul: 0.0
     },
 
-    // --- Объявлены как данные, но пока НЕ используются (подключаются на своих шагах) ---
+    // Дневной режим: моб не хантит, выслеживает на расстоянии (подключён в selector по daylight).
     OBSERVE: {
         name: "OBSERVE",
         band: { min: 30, max: 60 },
@@ -76,6 +76,19 @@ export const INTENTS = deepFreeze({
         anchor: "player",
         paced: true,
         pressureMul: 0.5
+    },
+    // СЕМЯ (только данные, не выбирается): дневные диверсии со средой (ломать деревья и т.п.).
+    // anchor "base" — полоса считается от базы игрока, не от игрока (§5 MIGRATION.md). Будущий
+    // дневной планировщик будет чередовать OBSERVE <-> SABOTAGE.
+    SABOTAGE: {
+        name: "SABOTAGE",
+        band: { min: 0, max: 24 },
+        margin: 4,
+        melee: false,
+        budget: null,
+        anchor: "base",
+        paced: true,
+        pressureMul: 0.3
     },
     CHASE: {
         name: "CHASE",

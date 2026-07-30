@@ -15,22 +15,28 @@ export function triggerMobEvent(mob, eventName) {
 }
 
 /**
- * Применяет намерение к мобу. Гейт боя (урон вкл/выкл через combat-группы по
- * intent.melee — melee_attack не трогаем) + зеркалит намерение в entity property
- * для RP (Моланг читает позу/скорость анимации по lars_chase:intent).
+ * Применяет намерение к мобу — теперь ТОЛЬКО зеркалит его в entity property для RP
+ * (Моланг читает позу/скорость анимации по lars_chase:intent). Combat-группа больше
+ * НЕ здесь: ею владеет resolveCombatGate (selector) потиково, с учётом света —
+ * intent.melee задаёт лишь «разрешён ли урон в принципе», а фактический гейт — свет.
  *
  * @param {Entity} mob
- * @param {{melee: boolean, name: string}} intent — объект намерения (см. director/intents.js)
+ * @param {{name: string}} intent — объект намерения (см. director/intents.js)
  */
 export function applyIntent(mob, intent) {
-    triggerMobEvent(
-        mob,
-        intent.melee ? "lars_chase:combat_lethal" : "lars_chase:combat_disabled"
-    );
-    // RP-мост: enum-значения property = intent.name в нижнем регистре.
     if (mob?.isValid) {
         try { mob.setProperty("lars_chase:intent", intent.name.toLowerCase()); } catch (e) {}
     }
+}
+
+/**
+ * Выставляет combat-группу моба (единственный исполнитель гейта боя). Зовётся из
+ * resolveCombatGate только на СМЕНЕ режима. melee_attack (движок преследования) не трогаем.
+ * @param {Entity} mob
+ * @param {boolean} lethal — true -> combat_lethal (урон), false -> combat_disabled (0)
+ */
+export function setCombatGroup(mob, lethal) {
+    triggerMobEvent(mob, lethal ? "lars_chase:combat_lethal" : "lars_chase:combat_disabled");
 }
 
 /**
@@ -59,7 +65,7 @@ export function spawnMob(player, session, pos, stage) {
         const mob = player.dimension.spawnEntity("lars_chase:larsen", pos);
         session.mob = mob;
         triggerMobEvent(mob, "lars_chase:to_hunting");
-        applyIntent(mob, session.intent); // гейт боя + RP-мост намерения (STALK -> combat_disabled)
+        applyIntent(mob, session.intent); // RP-мост намерения (combat-группу выставит resolveCombatGate)
         writeMobStage(mob, stage);         // свежий моб рождается на актуальной стадии (§7.4)
     } catch (e) {
         console.warn(`[lars_chase] spawn failed: ${e}`);
@@ -112,6 +118,10 @@ export function pushAwayFrom(mob, fromPos, strength) {
 
     try {
         mob.applyImpulse({ x: dx * strength, y: 0.2, z: dz * strength });
+        // Взгляд моба — по направлению ухода (он «поворачивается и уходит в тень», не пятится).
+        // MC-yaw для вектора (dx,dz): forward=(-sin y, cos y) => y = atan2(-dx, dz).
+        const yaw = Math.atan2(-dx, dz) * 180 / Math.PI;
+        mob.setRotation({ x: 0, y: yaw });
     } catch (e) {
         console.warn(`[lars_chase] pushAwayFrom failed: ${e}`);
     }

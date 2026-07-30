@@ -13,8 +13,12 @@ const DEBAG_COMMANDS = {
     CLEAR: 0,
     CHASE: 1,
     REPEL: 2,
-    STAGE: 3
+    STAGE: 3,
+    HUD: 4
 };
+
+// Live-HUD (actionbar) для теста: обновляем часто, иначе текст гаснет. Тумблер session._hud.
+const HUD_INTERVAL = 10; // тиков (2×/сек)
 
 // Форс-стадии минуя честные вехи (§8.4): телепорт в любую точку дуги для проверки.
 const STAGE_MAX = 4;
@@ -67,6 +71,33 @@ function activateDebugListeners() {
             pushAwayFrom(session.mob, player.location, REPEL_PROBE_STRENGTH);
         }
     }, REPEL_PROBE_INTERVAL);
+
+    // 4. Live-HUD: пока session._hud включён — рисуем чистый расклад на actionbar.
+    system.runInterval(() => {
+        for (const player of world.getAllPlayers()) {
+            const session = sessionsRef.get(player.id);
+            if (!session?._hud) continue;
+            player.onScreenDisplay.setActionBar(buildHud(player, session));
+        }
+    }, HUD_INTERVAL);
+}
+
+/**
+ * Чистый live-расклад для actionbar-HUD (тест света): свет крупно + компактное состояние.
+ */
+function buildHud(player, session) {
+    const L = session.light;
+    const dot = session.viewDot?.toFixed(2) ?? "—";
+    const safe = L.playerSafe ? "§aбезоп.§r" : "§cтьма§r";
+    const combat = session.combatMode === true ? "§cLETHAL§r"
+                 : session.combatMode === false ? "§adisabled§r"
+                 : "§7—§r";
+    const mode = session.daytime ? "§bдень(OBSERVE)" : session.lightHeld ? "§dкромка" : "§cохота";
+    return (
+        `§eсвет§r  light=§a${L.total}§r  sky=§b${L.sky}§r  ${safe}  day=${L.daylight ? "§eда§r" : "нет"}  combat=${combat}\n` +
+        `§7${session.state}/${session.intent?.name} · st${getStage(player)} · режим=${mode}§7 · held=${session.lightHeld} · ` +
+        `seen=${session.seenByPlayer ? "§cда§7" : "нет"} dot=${dot} · retiring=${session.retiring} · larsen=${getLarsenEntities(player.dimension).length}`
+    );
 }
 
 function openDebagUI(player) {
@@ -76,7 +107,8 @@ function openDebagUI(player) {
         .button("!clear")
         .button("!chase")
         .button("!repel")
-        .button("!stage+");
+        .button("!stage+")
+        .button("!hud");
 
     form.show(player).then(response => {
         if (response.canceled || response.selection === undefined) return;
@@ -141,6 +173,15 @@ function _handleInput(player, btn) {
                 if (session.mob?.isValid) refreshLiveMobTuning(player, session);
                 player.sendMessage(`§d[Director Dev] стадия -> ${next}${next >= STAGE_MAX ? " (потолок)" : ""}. Смотри дамп: bandMin/budget едут по таблице.`);
             }
+
+            break;
+
+        case DEBAG_COMMANDS.HUD:
+
+            // Тумблер live-HUD (actionbar). Рисуется в отдельном интервале (см. п.4).
+            session._hud = !session._hud;
+            if (!session._hud) player.onScreenDisplay.setActionBar(""); // погасить сразу
+            player.sendMessage(`§a[Director Dev] HUD ${session._hud ? "ON" : "OFF"} — свет/состояние на экране в реальном времени.`);
 
             break;
     }

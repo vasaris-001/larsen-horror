@@ -73,6 +73,11 @@
                     "remove_child_entities": false
                 }
             },
+            "lars_chase:state_lightheld": {
+                "minecraft:movement": {
+                    "value": 0
+                }
+            },
             "lars_chase:speed_catchup": {
                 "minecraft:movement": {
                 "value": 0.32
@@ -125,8 +130,12 @@
         },
         "events": {
             "lars_chase:to_hunting": {
-                "remove": { "component_groups": ["lars_chase:state_burrow_watch", "lars_chase:state_hidden", "lars_chase:speed_catchup", "lars_chase:speed_holdback"]},
+                "remove": { "component_groups": ["lars_chase:state_burrow_watch", "lars_chase:state_hidden", "lars_chase:state_lightheld", "lars_chase:speed_catchup", "lars_chase:speed_holdback"]},
                 "add": { "component_groups": [ "lars_chase:state_hunting", "lars_chase:speed_match"]}
+            },
+            "lars_chase:to_lightheld": {
+                "remove": { "component_groups": ["lars_chase:state_hunting", "lars_chase:speed_catchup", "lars_chase:speed_match", "lars_chase:speed_holdback"]},
+                "add": { "component_groups": ["lars_chase:state_lightheld"]}
             },
             "lars_chase:to_burrow_watch": {
                 "remove": { "component_groups": ["lars_chase:state_hunting", "lars_chase:state_hidden" ]},
