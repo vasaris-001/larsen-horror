@@ -15,7 +15,7 @@
 //   BURROW_WATCH  -> ACTIVE  + SIEGE
 //   COOLDOWN      -> DORMANT (intent == WITHDRAW)       моб убран, кулдаун до респавна
 
-import { EntityState, TIMERS, SPAWN, LIGHT_RECOIL_DIST, LIGHT_RECOIL_STRENGTH } from "../config";
+import { EntityState, TIMERS, SPAWN, LIGHT_RECOIL_DIST, LIGHT_RECOIL_STRENGTH, LIGHT_DELAY_TICKS, LIGHT_ENGAGE_DIST, LIGHT_ENGAGE_MARGIN, HEARTH, MAIN_TICK_UPDATE, SAFE_ZONE_HYSTERESIS } from "../config";
 import { INTENTS } from "./intents";
 import { updateBurrowDetection, updatePerception, getLarsenEntities } from "./worldModel";
 import { computeSpawnPos } from "./spawn";
@@ -23,7 +23,7 @@ import { tune, getStage } from "./escalation";
 import { updateLightContext } from "./light";
 import { refreshBase } from "./base";
 import { updateDecay } from "./decay";
-import { tickBurn } from "./hearth";
+import { tickBurn, isHearthProtected } from "./hearth";
 import {
     spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent, setCombatGroup, pushAwayFrom
 } from "../servo/execution";
@@ -53,51 +53,173 @@ export function runSelector(player, session) {
 }
 
 /**
- * Светобоязнь (LIGHT_SAFETY §3): свет меняет ПОВЕДЕНИЕ моба. Приоритет в тике:
- *   1. daylight (открытый день) -> дневной режим: пассивен, выслеживает (OBSERVE), не хантит.
- *   2. playerSafe && !daylight (локальный освещённый карман) -> отпрянуть в тьму и держаться на кромке.
- *   3. игрок в тьме -> вернуть охоту.
- * Гейтит именно ПОЗУ/присутствие; летальность отдельно у resolveCombatGate + combatGuard.
+ * Классифицирует «световую зону» игрока в этот тик (сырое значение, до гистерезиса).
+ *   day    — открытый день (пассивный OBSERVE).
+ *   hearth — у горящего очага (истинная граница).
+ *   light  — в ванильном свету (отсрочка: телеграф -> продавить).
+ *   dark   — в тьме (охота).
+ */
+function classifyZone(player, session) {
+    const L = session.light;
+    if (L.daylight) return "day";
+    if (isHearthProtected(player, session)) return "hearth";
+    if (L.playerSafe) return "light";
+    return "dark";
+}
+
+/**
+ * Гистерезис зоны — АСИММЕТРИЧНЫЙ (термостат, как burrowCounter):
+ *   - Вход в ЗАЩИТНУЮ зону (свет/очаг/день) применяется МГНОВЕННО: моб сразу отпрядывает/замирает
+ *     и перестаёт бить прямо на входе в свет (без 2с додалбливания).
+ *   - Вход в ОХОТУ (dark) — только когда dark продержалась SAFE_ZONE_HYSTERESIS оценок подряд. Так
+ *     шаг в тень на границе не спускает моба в атаку мгновенно, и это гасит дёрганье при переходах
+ *     туда-сюда (dark не набирает устойчивость -> committed держит последнюю защитную зону).
+ */
+function commitZone(session, raw) {
+    if (raw !== "dark") {
+        session.zonePending = raw;
+        session.zoneCounter = 0;
+        session.zone = raw;          // защитная зона — мгновенно
+        return raw;
+    }
+    // raw === "dark": охота через гистерезис
+    if (session.zonePending === "dark") {
+        session.zoneCounter++;
+    } else {
+        session.zonePending = "dark";
+        session.zoneCounter = 1;
+    }
+    if (session.zone === null || session.zoneCounter >= SAFE_ZONE_HYSTERESIS) {
+        session.zone = "dark";
+    }
+    return session.zone;
+}
+
+// Светобоязнь МОДИФИЦИРУЕТ только охотничьи намерения. SIEGE/OBSERVE/WITHDRAW не трогаем — иначе
+// слепой to_hunting клобберил бы их позу (напр. state_burrow_watch у SIEGE), а to_burrow_watch не
+// снимает state_lightheld. День (OBSERVE) обрабатывается своей веткой отдельно, до этого гейта.
+const LIGHT_FEAR_INTENTS = new Set(["STALK", "CHASE"]);
+
+/** Сброс флагов удержания БЕЗ событий (светобоязнь неприменима: далёкий моб / не-охотничье намерение). */
+function clearHoldState(session) {
+    session.lightHeld = false;
+    session.hearthHeld = false;
+    session.pushedThrough = false;
+    session.lightHoldTimer = 0;
+}
+
+/**
+ * Возврат к нормальной охоте после удержания/продавливания — восстанавливает движение ПО НАМЕРЕНИЮ,
+ * а не слепым to_hunting (фикс: CHASE не должен застревать на speed_match после света).
+ *   CHASE  — не пасётся (paced=false) -> сразу вернуть рывок speed_catchup, иначе останется на 0.23 навсегда.
+ *   STALK  — пасётся -> сброс pacingMode, пейсинг пересоберёт скорость по реальной дистанции.
+ */
+function resumeHunting(mob, session) {
+    triggerMobEvent(mob, "lars_chase:to_hunting"); // снять state_lightheld, вернуть state_hunting (+speed_match)
+    session.combatMode = null;
+    if (session.intent.name === "CHASE") {
+        triggerMobEvent(mob, "lars_chase:speed_catchup");
+    } else {
+        session.pacingMode = null;
+    }
+}
+
+/**
+ * Свет меняет ПОВЕДЕНИЕ моба. Два яруса света (HEARTH §0), приоритет в тике (одна транзакция).
+ * Зона проходит через гистерезис (commitZone). Светобоязнь — реакция БЛИЖНЕГО контакта: применяется
+ * только к охотничьим намерениям (LIGHT_FEAR_INTENTS) И только когда моб в пределах LIGHT_ENGAGE_DIST
+ * от игрока — далёкий моб идёт по намерению, свет игрока за 40 блоков его не морозит. День — глобален.
+ * Гейтит ПОЗУ/присутствие; летальность отдельно у resolveCombatGate + combatGuard.
  */
 function resolveLightBehavior(player, session) {
     const mob = session.mob;
-    if (!mob?.isValid) { session.lightHeld = false; return; }
-    const L = session.light;
+    if (!mob?.isValid) { clearHoldState(session); return; }
 
-    // 1. День -> дневной пассивный режим.
-    if (L.daylight) {
-        session.lightHeld = false; // enterObserve вернёт в hunting-группу (снимет state_lightheld)
+    const zone = commitZone(session, classifyZone(player, session));
+
+    // 1. ДЕНЬ — глобальный пассивный режим (не зависит от дистанции моба).
+    if (zone === "day") {
+        clearHoldState(session);
         if (!session.daytime) enterObserve(player, session);
         return;
     }
-    // Вышли из дня -> возобновить охоту.
-    if (session.daytime) {
-        exitDaytime(player, session);
-    }
+    if (session.daytime) exitDaytime(player, session);
 
-    // 2. Локальный освещённый карман -> кромка: отпрянуть в тьму, держаться на дистанции.
-    if (L.playerSafe) {
-        const dist = horizontalDistance(player.location, mob.location);
-        if (dist < LIGHT_RECOIL_DIST) {
-            if (!session.lightHeld) {
-                triggerMobEvent(mob, "lars_chase:to_lightheld"); // снять melee_attack: нет замаха/наскока
-                session.lightHeld = true;
-                session.combatMode = null;
-                console.log(`[larsen] кромка света: отпрянул в тьму (d=${dist.toFixed(1)})`);
-            }
-            pushAwayFrom(mob, player.location, LIGHT_RECOIL_STRENGTH); // импульс от света + поворот туда
-        }
-        // dist >= LIGHT_RECOIL_DIST: держит позицию (movement 0), ждёт на кромке.
+    // Гейт намерения (P2): светобоязнь только для охоты. Прочее (SIEGE и т.п.) — не трогаем позу.
+    if (!LIGHT_FEAR_INTENTS.has(session.intent.name)) {
+        clearHoldState(session);
         return;
     }
 
-    // 3. Игрок в тьме -> если держались на кромке, вернуть охоту.
-    if (session.lightHeld) {
-        triggerMobEvent(mob, "lars_chase:to_hunting");
-        session.lightHeld = false;
-        session.combatMode = null;
-        console.log(`[larsen] игрок вернулся в тьму -> охота возобновлена`);
+    // Гейт дистанции (P1): реакция ближнего контакта. Далеко -> моб идёт по намерению (не морозим).
+    const dPlayer = horizontalDistance(player.location, mob.location);
+    const held = session.lightHeld || session.hearthHeld || session.pushedThrough;
+    // Гистерезис зацепа: зацепились -> держим до ENGAGE+MARGIN. Иначе recoil-отскок/дрожь у самой
+    // границы мгновенно расцепляет -> моб дёргается свет<->охота (спам MATCH<->HOLDBACK + повторный "медлит").
+    if (dPlayer > (held ? LIGHT_ENGAGE_DIST + LIGHT_ENGAGE_MARGIN : LIGHT_ENGAGE_DIST)) {
+        if (held) resumeHunting(mob, session);
+        clearHoldState(session);
+        return;
     }
+
+    // --- Моб в зоне ближнего контакта: применяем ярус света ---
+
+    // 2. ОЧАГ (§4) — истинная граница: держим на RECOIL_DIST ОТ ОЧАГА, larsen НЕ продавливает.
+    // session.base обязателен: committed-зона из-за гистерезиса может отставать от исчезновения базы.
+    if (zone === "hearth" && session.base) {
+        if (!session.hearthHeld) {
+            triggerMobEvent(mob, "lars_chase:to_lightheld"); // заморозка: без замаха/наскока
+            session.hearthHeld = true;
+            session.lightHeld = false; session.pushedThrough = false; session.lightHoldTimer = 0;
+            session.combatMode = null; session.pacingMode = null;
+            console.log(`[larsen] очаг: удержан у базы (fuel=${session.base.fuel.toFixed(1)})`);
+        }
+        // FUTURE (§4 ловушка#4): условие fuel>0 — врезка продавливания очага позже (нужен арсенал ответа).
+        if (horizontalDistance(session.base.pos, mob.location) < HEARTH.RECOIL_DIST) {
+            pushAwayFrom(mob, session.base.pos, HEARTH.RECOIL_STRENGTH);
+        }
+        return;
+    }
+    if (session.hearthHeld) { resumeHunting(mob, session); session.hearthHeld = false; return; }
+
+    // 3. ВАНИЛЬНЫЙ СВЕТ (§1) — поведение зависит от намерения (STALK держит дистанцию, CHASE продавливает).
+    if (zone === "light") {
+        if (session.intent.name === "CHASE") {
+            // CHASE — рывок на убийство: свет лишь ОТСРОЧИВАЕТ (телеграф), затем ПРОДАВЛИВАЕТ вплотную
+            // (безвреден в свету, летален в тьме). Продукт света (§1) — закрывает бэкдор со светокамнем.
+            if (session.pushedThrough) return;
+            if (!session.lightHeld) {
+                triggerMobEvent(mob, "lars_chase:to_lightheld");
+                session.lightHeld = true; session.lightHoldTimer = 0; session.combatMode = null;
+                if (dPlayer < LIGHT_RECOIL_DIST) pushAwayFrom(mob, player.location, LIGHT_RECOIL_STRENGTH);
+                console.log(`[larsen] CHASE-кромка: медлит (телеграф ${LIGHT_DELAY_TICKS}т)`);
+                return;
+            }
+            session.lightHoldTimer += MAIN_TICK_UPDATE;
+            if (session.lightHoldTimer >= LIGHT_DELAY_TICKS) {
+                session.lightHeld = false; session.pushedThrough = true;
+                resumeHunting(mob, session); // CHASE -> speed_catchup, идёт сквозь
+                console.log(`[larsen] CHASE-кромка: продавил (идёт сквозь)`);
+            } else if (dPlayer < LIGHT_RECOIL_DIST) {
+                pushAwayFrom(mob, player.location, LIGHT_RECOIL_STRENGTH);
+            }
+            return;
+        }
+        // STALK (и прочие охотничьи) — сталкер НЕ лезет вплотную: свет = БАРЬЕР ДИСТАНЦИИ. Держит
+        // кромку (без замаха), отпрядывает лишь если игрок подошёл вплотную. НЕ продавливает —
+        // снижать дистанцию до нуля противоречит самой концепции STALK (дистанция 15-35).
+        if (!session.lightHeld) {
+            triggerMobEvent(mob, "lars_chase:to_lightheld");
+            session.lightHeld = true; session.lightHoldTimer = 0;
+            session.combatMode = null; session.pacingMode = null;
+            console.log(`[larsen] кромка света: STALK держит дистанцию (не продавливает)`);
+        }
+        if (dPlayer < LIGHT_RECOIL_DIST) pushAwayFrom(mob, player.location, LIGHT_RECOIL_STRENGTH);
+        return;
+    }
+    if (session.lightHeld || session.pushedThrough) { resumeHunting(mob, session); clearHoldState(session); return; }
+
+    // 4. ТЬМА (ближний контакт) — штатная охота, ничего не держим.
 }
 
 /**
@@ -258,9 +380,10 @@ function runChase(player, session) {
         return;
     }
 
-    // Держится на кромке света (игрок в освещённом кармане) -> бюджет НЕ тикает: моб ждёт
-    // сколько угодно, не уходит («загнан, но жив», §3/§5). Таймер пойдёт снова в тьме.
-    if (session.lightHeld) return;
+    // Держится на границе (медлит на кромке ванильного света ИЛИ удержан у очага) -> бюджет НЕ
+    // тикает: моб ждёт сколько угодно, не уходит («загнан, но жив», §3/§5). Продавил (pushedThrough)
+    // — уже идёт, бюджет тикает. Таймер пойдёт снова в тьме.
+    if (session.lightHeld || session.hearthHeld) return;
 
     // Бюджет-часы = stateTimer (обнулён в setIntent при входе). Истёк -> ВСЕГДА
     // выход в WITHDRAW: из CHASE нельзя застрять, даже если игрок стоит на месте.
@@ -340,4 +463,5 @@ function setIntent(player, session, state, rawIntent) {
     session.intent = tune(rawIntent, getStage(player));
     session.stateTimer = 0;
     session.combatMode = null; // новое намерение -> combat-группу пере-применит resolveCombatGate
+    clearHoldState(session);   // сброс светобоязни: pushedThrough от CHASE не должен утечь в STALK и т.п.
 }

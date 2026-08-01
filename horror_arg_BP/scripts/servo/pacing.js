@@ -76,6 +76,17 @@ function updatePacing(player, session) {
     // Игрок ушёл в Незер/Энд — сравнивать координаты бессмысленно.
     if (mob.dimension.id !== player.dimension.id) return;
 
+    // Моб заморожен у границы света/очага (медлит на кромке ИЛИ удержан у очага): скоростью тогда
+    // владеет resolveLightBehavior (movement 0 через state_lightheld), не пейсинг. Пропускаем И
+    // ОБНУЛЯЕМ режим — иначе на разморозке (to_hunting -> speed_match) тащится протухший
+    // HOLDBACK/CATCHUP: моб либо остаётся медленным (будто всё ещё медлит), либо прёт как в CHASE.
+    // Обнулённый режим заставит пейсинг пересобрать скорость с чистого MATCH по реальной дистанции.
+    // pushedThrough НЕ заморожен (моб идёт сквозь свет) — там пейсинг работает штатно.
+    if (session.lightHeld || session.hearthHeld) {
+        session.pacingMode = null;
+        return;
+    }
+
     const intent = session.intent;
 
     // Точка привязки полосы определяется намерением: обычно игрок, но у SABOTAGE

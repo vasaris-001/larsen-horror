@@ -96,7 +96,11 @@ function buildHud(player, session) {
     const combat = session.combatMode === true ? "§cLETHAL§r"
                  : session.combatMode === false ? "§adisabled§r"
                  : "§7—§r";
-    const mode = session.daytime ? "§bдень(OBSERVE)" : session.lightHeld ? "§dкромка" : "§cохота";
+    const mode = session.daytime ? "§bдень(OBSERVE)"
+               : session.hearthHeld ? "§aочаг"
+               : session.pushedThrough ? "§eсквозь"
+               : session.lightHeld ? "§dкромка"
+               : "§cохота";
     const B = session.base;
     const baseStr = B
         ? `§6база§r (${B.pos.x},${B.pos.y},${B.pos.z}) ${B.dimensionId.replace("minecraft:", "")} r=${B.radius} · §6fuel=${fuelPercent(B)}% (~${fuelMinutes(B)}м)`

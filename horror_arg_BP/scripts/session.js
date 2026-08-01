@@ -39,7 +39,13 @@ export function createSession(player) {
         exitCounter: 0,             // Дебаунс выхода из норы (в SIEGE)
         retiring: false,            // Бесшовный цикл: игрок оторвался, ждём слепой зоны для смены декораций
         light: SAFE_LIGHT,          // Световой контекст {total,sky,playerSafe,daylight,mobLit}; считается каждый тик
-        lightHeld: false,           // П.1: моб отпрянул в тьму и держится на кромке освещённого кармана
+        lightHeld: false,           // §1: моб медлит на кромке ванильного света (телеграф отсрочки)
+        pushedThrough: false,       // §1: телеграф истёк — моб продавил свет и идёт сквозь (не держит кромку)
+        lightHoldTimer: 0,          // §1: накопленный телеграф на кромке (тиков) до продавливания
+        hearthHeld: false,          // §4: моб удержан у горящего очага (истинная граница, не продавливает)
+        zone: null,                 // Гистерезис: committed световая зона (day/hearth/light/dark); null = ещё не считали
+        zonePending: null,          // сырая зона-кандидат, копящая устойчивость
+        zoneCounter: 0,             // сколько оценок подряд держится zonePending (порог SAFE_ZONE_HYSTERESIS)
         daytime: false,             // П.2: дневной режим (пассивен, OBSERVE) вместо охоты
         combatMode: null,           // Текущая combat-группа: true=lethal, false=disabled, null=не выставлена
         base: null,                 // Якорь базы (запись getBase или null); обновляется каждый тик (refreshBase)
@@ -69,6 +75,12 @@ export function resetToDormant(session) {
     session.retiring = false;
     session.light = SAFE_LIGHT;
     session.lightHeld = false;
+    session.pushedThrough = false;
+    session.lightHoldTimer = 0;
+    session.hearthHeld = false;
+    session.zone = null;
+    session.zonePending = null;
+    session.zoneCounter = 0;
     session.daytime = false;
     session.combatMode = null;
     session.pacingMode = null;
