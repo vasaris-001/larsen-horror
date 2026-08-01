@@ -11,7 +11,7 @@
 // Хранение (§3): ОДНА JSON-запись в одном проперти, не пять параллельных проперти —
 // иначе рассинхрон полей (позицию обновили, exists забыли). Читается/пишется целиком.
 
-import { BASE } from "../config";
+import { BASE, HEARTH } from "../config";
 
 // Одно проперти на всю запись. Форма записи (§1):
 //   { exists, pos:{x,y,z}, dimensionId, radius, integrity }
@@ -59,10 +59,32 @@ export function bindBase(player, pos, dimensionId) {
         pos: { x: pos.x, y: pos.y, z: pos.z },
         dimensionId,
         radius: prev?.radius ?? BASE.DEFAULT_RADIUS,
-        integrity: prev?.integrity ?? BASE.DEFAULT_INTEGRITY
+        integrity: prev?.integrity ?? BASE.DEFAULT_INTEGRITY,
+        fuel: HEARTH.FUEL_MAX // §5: привязка зажигает полный бак очага (свежезажжённый дом)
     };
     setBase(player, rec);
     return rec;
+}
+
+/**
+ * Ставит уровень топлива очага (clamp 0..FUEL_MAX) в запись базы. Read-modify-write целиком.
+ * Базы нет -> no-op (fuel — свойство базы). Используют горение (hearth.tickBurn) и debug-дозаправка.
+ * @param {Player} player
+ * @param {number} value
+ */
+export function setFuel(player, value) {
+    const rec = getBase(player);
+    if (!rec) return;
+    rec.fuel = Math.max(0, Math.min(HEARTH.FUEL_MAX, value));
+    setBase(player, rec);
+}
+
+/**
+ * Дозаправка очага до полного бака (§5: пока debug-действие, не игровое).
+ * @param {Player} player
+ */
+export function refuel(player) {
+    setFuel(player, HEARTH.FUEL_MAX);
 }
 
 /**

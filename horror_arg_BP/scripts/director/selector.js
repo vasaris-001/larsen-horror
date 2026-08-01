@@ -23,6 +23,7 @@ import { tune, getStage } from "./escalation";
 import { updateLightContext } from "./light";
 import { refreshBase } from "./base";
 import { updateDecay } from "./decay";
+import { tickBurn } from "./hearth";
 import {
     spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent, setCombatGroup, pushAwayFrom
 } from "../servo/execution";
@@ -37,6 +38,7 @@ export function runSelector(player, session) {
     updatePerception(player, session);    // сенс «игрок видит моба» -> session.seenByPlayer
     updateLightContext(player, session);  // свет -> session.light {playerSafe, daylight, ...}
     refreshBase(player, session);         // якорь базы (источник) -> session.base (мост в servo)
+    tickBurn(player, session);            // очаг горит: тает session.base.fuel (независимо от FSM)
     updateDecay(player, session);         // §4 потребитель-стаб: читает session.base, гейт по exists
 
     if (session.state === EntityState.DORMANT) {

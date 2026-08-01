@@ -1,12 +1,13 @@
 import { world, system } from "@minecraft/server";
 import { ActionFormData } from "@minecraft/server-ui";
-import { DEBUG_MODE, DEBUG_TICK_UPDATE } from "./config";
+import { DEBUG_MODE, DEBUG_TICK_UPDATE, HEARTH } from "./config";
 import { resetToDormant } from "./session";
 import { forceChase } from "./director/selector";
 import { pushAwayFrom } from "./servo/execution";
 import { getStage, refreshLiveMobTuning } from "./director/escalation";
 import { getLarsenEntities } from "./director/worldModel";
-import { clearBase } from "./director/base";
+import { clearBase, refuel } from "./director/base";
+import { fuelPercent, fuelMinutes } from "./director/hearth";
 
 const DEBAG_ITEM = "minecraft:stick";
 
@@ -16,7 +17,8 @@ const DEBAG_COMMANDS = {
     REPEL: 2,
     STAGE: 3,
     HUD: 4,
-    CLEARBASE: 5
+    CLEARBASE: 5,
+    REFUEL: 6
 };
 
 // Live-HUD (actionbar) для теста: обновляем часто, иначе текст гаснет. Тумблер session._hud.
@@ -97,7 +99,7 @@ function buildHud(player, session) {
     const mode = session.daytime ? "§bдень(OBSERVE)" : session.lightHeld ? "§dкромка" : "§cохота";
     const B = session.base;
     const baseStr = B
-        ? `§6база§r (${B.pos.x},${B.pos.y},${B.pos.z}) ${B.dimensionId.replace("minecraft:", "")} r=${B.radius}`
+        ? `§6база§r (${B.pos.x},${B.pos.y},${B.pos.z}) ${B.dimensionId.replace("minecraft:", "")} r=${B.radius} · §6fuel=${fuelPercent(B)}% (~${fuelMinutes(B)}м)`
         : `§6база§r §7none§r`;
     return (
         `§eсвет§r  light=§a${L.total}§r  sky=§b${L.sky}§r  ${safe}  day=${L.daylight ? "§eда§r" : "нет"}  combat=${combat}\n` +
@@ -116,7 +118,8 @@ function openDebagUI(player) {
         .button("!repel")
         .button("!stage+")
         .button("!hud")
-        .button("!clearbase");
+        .button("!clearbase")
+        .button("!refuel");
 
     form.show(player).then(response => {
         if (response.canceled || response.selection === undefined) return;
@@ -205,6 +208,18 @@ function _handleInput(player, btn) {
 
             break;
 
+        case DEBAG_COMMANDS.REFUEL:
+
+            // §5: дозаправка очага до полного бака (пока debug-действие, не игровое). Базы нет -> no-op.
+            if (!session.base?.exists) {
+                player.sendMessage("§e[Director Dev] refuel недоступен: базы нет (привяжи кровать).");
+                break;
+            }
+            refuel(player);
+            session.base.fuel = HEARTH.FUEL_MAX; // отразить сразу в session-копии (HUD/граница), персист сделал refuel
+            player.sendMessage("§6[Director Dev] Очаг дозаправлен до полного бака. Смотри HUD: fuel=100%.");
+
+            break;
     }
 
 }
