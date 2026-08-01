@@ -42,6 +42,9 @@ export function createSession(player) {
         lightHeld: false,           // П.1: моб отпрянул в тьму и держится на кромке освещённого кармана
         daytime: false,             // П.2: дневной режим (пассивен, OBSERVE) вместо охоты
         combatMode: null,           // Текущая combat-группа: true=lethal, false=disabled, null=не выставлена
+        base: null,                 // Якорь базы (запись getBase или null); обновляется каждый тик (refreshBase)
+        decay: 0,                   // §4 стаб деградации: +1 за MC-день при наличии базы (виден в HUD)
+        lastDay: null,              // Последний засчитанный world.getDay() (граница дня для decay)
         closeApproachUnlocked,
         lastPosition: player.location,
         audioContext: new AudioPressureContext() // "звуковое давление", тикает параллельно FSM

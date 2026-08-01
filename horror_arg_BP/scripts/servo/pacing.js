@@ -99,13 +99,13 @@ function updatePacing(player, session) {
 
 /**
  * Резолвит точку привязки полосы по anchor намерения.
- * "base" пока фолбэчится на игрока — реальная база появится с worldModel
- * (поздние шаги). Поле заложено сейчас, чтобы SABOTAGE не требовал переделки
- * сервопривода потом.
+ * "base" читает якорь базы из сессии (session.base — обновлён refreshBase в director-тике,
+ * источник — dynamic property игрока). Базы нет -> фолбэк на игрока. Servo не импортит
+ * director: берёт готовую запись из сессии, как session.light/session.intent.
  */
 function resolveAnchorPos(anchor, player, session) {
     if (anchor === "base") {
-        return session.playerBase ?? player.location;
+        return session.base?.pos ?? player.location;
     }
     return player.location;
 }

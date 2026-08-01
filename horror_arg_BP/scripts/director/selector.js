@@ -21,6 +21,8 @@ import { updateBurrowDetection, updatePerception, getLarsenEntities } from "./wo
 import { computeSpawnPos } from "./spawn";
 import { tune, getStage } from "./escalation";
 import { updateLightContext } from "./light";
+import { refreshBase } from "./base";
+import { updateDecay } from "./decay";
 import {
     spawnMob, despawnMob, removeMob, triggerMobEvent, applyIntent, setCombatGroup, pushAwayFrom
 } from "../servo/execution";
@@ -34,6 +36,8 @@ export function runSelector(player, session) {
     const isEnclosed = updateBurrowDetection(player, session);
     updatePerception(player, session);    // сенс «игрок видит моба» -> session.seenByPlayer
     updateLightContext(player, session);  // свет -> session.light {playerSafe, daylight, ...}
+    refreshBase(player, session);         // якорь базы (источник) -> session.base (мост в servo)
+    updateDecay(player, session);         // §4 потребитель-стаб: читает session.base, гейт по exists
 
     if (session.state === EntityState.DORMANT) {
         runDormant(player, session);

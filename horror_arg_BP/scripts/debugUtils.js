@@ -6,6 +6,7 @@ import { forceChase } from "./director/selector";
 import { pushAwayFrom } from "./servo/execution";
 import { getStage, refreshLiveMobTuning } from "./director/escalation";
 import { getLarsenEntities } from "./director/worldModel";
+import { clearBase } from "./director/base";
 
 const DEBAG_ITEM = "minecraft:stick";
 
@@ -14,7 +15,8 @@ const DEBAG_COMMANDS = {
     CHASE: 1,
     REPEL: 2,
     STAGE: 3,
-    HUD: 4
+    HUD: 4,
+    CLEARBASE: 5
 };
 
 // Live-HUD (actionbar) для теста: обновляем часто, иначе текст гаснет. Тумблер session._hud.
@@ -93,10 +95,15 @@ function buildHud(player, session) {
                  : session.combatMode === false ? "§adisabled§r"
                  : "§7—§r";
     const mode = session.daytime ? "§bдень(OBSERVE)" : session.lightHeld ? "§dкромка" : "§cохота";
+    const B = session.base;
+    const baseStr = B
+        ? `§6база§r (${B.pos.x},${B.pos.y},${B.pos.z}) ${B.dimensionId.replace("minecraft:", "")} r=${B.radius}`
+        : `§6база§r §7none§r`;
     return (
         `§eсвет§r  light=§a${L.total}§r  sky=§b${L.sky}§r  ${safe}  day=${L.daylight ? "§eда§r" : "нет"}  combat=${combat}\n` +
         `§7${session.state}/${session.intent?.name} · st${getStage(player)} · режим=${mode}§7 · held=${session.lightHeld} · ` +
-        `seen=${session.seenByPlayer ? "§cда§7" : "нет"} dot=${dot} · retiring=${session.retiring} · larsen=${getLarsenEntities(player.dimension).length}`
+        `seen=${session.seenByPlayer ? "§cда§7" : "нет"} dot=${dot} · retiring=${session.retiring} · larsen=${getLarsenEntities(player.dimension).length}\n` +
+        `${baseStr}§7 · decay=${session.decay}`
     );
 }
 
@@ -108,7 +115,8 @@ function openDebagUI(player) {
         .button("!chase")
         .button("!repel")
         .button("!stage+")
-        .button("!hud");
+        .button("!hud")
+        .button("!clearbase");
 
     form.show(player).then(response => {
         if (response.canceled || response.selection === undefined) return;
@@ -184,6 +192,19 @@ function _handleInput(player, btn) {
             player.sendMessage(`§a[Director Dev] HUD ${session._hud ? "ON" : "OFF"} — свет/состояние на экране в реальном времени.`);
 
             break;
+
+        case DEBAG_COMMANDS.CLEARBASE:
+
+            // Сброс якоря базы (§5): в игре слом кровати базу НЕ стирает (блок — проекция),
+            // поэтому «нет базы» проверяется ТОЛЬКО отсюда. Заодно обнуляем стаб деградации.
+            clearBase(player);
+            session.base = null;
+            session.decay = 0;
+            session.lastDay = null;
+            player.sendMessage("§6[Director Dev] База стёрта (запись + decay сброшены). Смотри HUD: base:none.");
+
+            break;
+
     }
 
 }
